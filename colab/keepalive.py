@@ -1,4 +1,5 @@
-"""Keeps a Colab runtime busy and the basalt server and tunnel up. Run it as the notebook's last cell and leave it running:
+"""Keeps a Colab runtime busy and the LLM server (basalt, or vLLM from vllm_serve.sh) and the tunnel up. Run it as the notebook's
+last cell and leave it running:
 
     !python3 /content/basalt/colab/keepalive.py
 
@@ -14,10 +15,15 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-SERVER_LOG = "/content/basalt-server.log"
 URL_FILE = Path("/content/basalt_public_url.txt")
-START = ('cd /content/basalt && setsid nohup bin/basalt serve --config /content/basalt_config.json '
-         '--api-key "$(cat /content/basalt_api_key.txt)" > /content/basalt-server.log 2>&1 < /dev/null &')
+VLLM = Path("/content/vllm_serve.env").exists()   # written by vllm_serve.sh
+if VLLM:
+    SERVER_LOG = "/content/vllm-server.log"
+    START = "set -a; . /content/vllm_serve.env; set +a; bash /content/basalt/colab/vllm_serve.sh"
+else:
+    SERVER_LOG = "/content/basalt-server.log"
+    START = ('cd /content/basalt && setsid nohup bin/basalt serve --config /content/basalt_config.json '
+             '--api-key "$(cat /content/basalt_api_key.txt)" > /content/basalt-server.log 2>&1 < /dev/null &')
 MAX_RESTARTS = 3          # per hour, so a server that crashes on start does not loop
 
 
@@ -29,10 +35,19 @@ def running(pattern):
     return subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode == 0
 
 
+def server_running():
+    if not VLLM:
+        return running("[s]erve.server")
+    try:   # vllm_serve.sh keeps the server's PID
+        return Path(f"/proc/{int(Path('/content/vllm.pid').read_text())}").exists()
+    except Exception:
+        return False
+
+
 def loaded():
     try:
         with urllib.request.urlopen("http://127.0.0.1:8090/health", timeout=15) as r:
-            return bool(json.load(r).get("loaded"))
+            return r.status == 200 if VLLM else bool(json.load(r).get("loaded"))
     except Exception:
         return False
 
@@ -50,7 +65,7 @@ tunnel_misses = 0
 print(f"{now()} keepalive on: checks every minute, a status line every 10 minutes", flush=True)
 try:
     for minute in range(10 ** 9):
-        if not running("[s]erve.server"):
+        if not server_running():
             restarts = [t for t in restarts if time.time() - t < 3600]
             if len(restarts) < MAX_RESTARTS:
                 print(f"\n{now()} the server is gone; starting it again (log: {SERVER_LOG})", flush=True)
@@ -70,7 +85,7 @@ try:
                         print(f"{now()} NEW web panel URL: {URL_FILE.read_text().strip()}/  (same API key)", flush=True)
                     tunnel_misses = 0
         if minute % 10 == 0:
-            server = "loaded" if loaded() else ("starting" if running("[s]erve.server") else "down")
+            server = "loaded" if loaded() else ("starting" if server_running() else "down")
             tunnel = URL_FILE.read_text().strip() if URL_FILE.exists() else "none"
             print(f"{now()} server {server}, tunnel {tunnel}", flush=True)
         time.sleep(60)

@@ -1,4 +1,4 @@
-"""Streams one chat request to the local basalt server and reports time to first token and generation speed.
+"""Streams one chat request to the local LLM server (basalt or vLLM) and reports time to first token and generation speed.
 
     python3 colab/test.py ["your prompt"] [--url http://127.0.0.1:8090] [--max-tokens 400]
 """
@@ -36,7 +36,7 @@ with urllib.request.urlopen(req, timeout=900) as r:
         usage = chunk.get("usage") or usage
         for ch in chunk.get("choices", []):
             delta = ch.get("delta", {})
-            text = delta.get("content") or delta.get("reasoning_content") or ""
+            text = delta.get("content") or delta.get("reasoning") or delta.get("reasoning_content") or ""
             if text:
                 if first is None:
                     first = time.time()

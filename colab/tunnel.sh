@@ -1,5 +1,5 @@
 #!/bin/bash
-# Public URL for the basalt server; prints the URL and the API key.
+# Public URL for the LLM server (basalt or vLLM, port 8090); prints the URL and the API key.
 # Named tunnel (fixed URL): a Cloudflare tunnel token in CF_TUNNEL_TOKEN or /content/cf_tunnel_token, and its public hostname
 # (e.g. https://llm.example.com) in CF_PUBLIC_URL or /content/cf_public_url. The hostname's service must be http://localhost:8090.
 # Without a token: a quick tunnel with a random trycloudflare.com URL that changes on every run.
@@ -34,7 +34,7 @@ else
   echo "Quick tunnel (the URL changes on every run; set CF_TUNNEL_TOKEN and CF_PUBLIC_URL for a fixed one)"
 fi
 echo "$URL" > /content/basalt_public_url.txt
-echo "Web panel:        $URL/   (enter the API key in the top bar)"
+[ -s /content/vllm_serve.env ] || echo "Web panel:        $URL/   (enter the API key in the top bar)"
 echo "OpenAI base URL:  $URL/v1"
 echo "Anthropic URL:    $URL/v1/messages"
 echo "API key:          $(cat /content/basalt_api_key.txt)"
