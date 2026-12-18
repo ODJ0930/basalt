@@ -46,7 +46,8 @@ chat_template() {
 
 smoke() {   # --version does not load CUDA: it shows that the binary runs on this root's glibc and names its toolkit
   mkdir -p "$ROOT/proc"   # the launcher finds its backends/ through /proc/self/exe
-  mountpoint -q "$ROOT/proc" || mount -t proc proc "$ROOT/proc"
+  # a bind of the host's /proc: Colab's container may not mount a new proc ("cannot mount proc read-only")
+  mountpoint -q "$ROOT/proc" || mount --rbind /proc "$ROOT/proc"
   chroot "$ROOT" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LD_LIBRARY_PATH=/usr/local/nvidia/lib64 \
     "$BIN/ninfer-serve" --version
 }

@@ -72,7 +72,7 @@ bind() {   # bind SRC DST [mount options]
   mkdir -p "$dst"
   mountpoint -q "$dst" || mount "$@" "$src" "$dst"
 }
-bind proc /proc -t proc
+bind /proc /proc --rbind   # not `-t proc`: Colab's container may not mount a new proc
 bind /sys /sys --rbind
 bind /dev /dev --rbind
 bind /content/models /models --bind
