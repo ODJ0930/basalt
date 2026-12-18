@@ -17,7 +17,7 @@ ROOT=${ROOT:-/content/ninfer-root}
 MODEL=${MODEL:?set MODEL to the .ninfer file under /content/models}
 NAME=${NAME:-NemoChonk-Nano-95B-A7B-Uncensored}   # the model id clients send
 PORT=${PORT:-8090}                # Colab itself listens on 8080
-CONTEXT=${CONTEXT:-262144}        # tokens per request (the model's limit is 1,048,576); each request reserves its KV at start
+CONTEXT=${CONTEXT:-1048576}       # tokens per request, up to the model's 1,048,576. On a G4 with 4 requests: 91.0 GiB of the card used at 1,048,576, 70.1 GiB at 262,144
 CONCURRENCY=${CONCURRENCY:-4}     # requests served at the same time
 KV=${KV:-fp8}                     # fp8 = the model's own E4M3 rows (lossless); bf16 the same values in twice the bytes
 DRAFTS=${DRAFTS:-2}               # MTP draft tokens a round, 1..3; 0 turns drafting off. G4 tok/s for 0/1/2 drafts: v2 artifact 143/178/192, v1 142/163/144-161
