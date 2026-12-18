@@ -30,6 +30,7 @@
 实跑中修掉的问题（均已推送）：
 - Colab 容器里 `mount -t proc` 被拒（`cannot mount proc read-only`）→ 改为 `mount --rbind /proc`；`ninfer-serve` 连 `--version` 都要读 `/proc/self/exe`，所以镜像脚本自检前就得挂。`vllm_serve.sh` 同样改了（**未重跑验证**）。
 - `/proc` 挂进根目录后 `du` 会失败 → 加 `-x`。
+- 转换器虚拟环境缺 `safetensors`、`gguf`（脚本原先只装 torch + numpy）→ 已补。v2 转换 08:28 UTC 起跑，单线程，前 11/1528 个张量用了约 80 秒，**总时长未知**（粗估数小时）。
 - 单元格重跑时 API key 文件已存在且大小相同，`sdrive.get` 跳过了取回 → 加 `force=True`。
 
 用 Chrome 自动化在一本空的 Drive 笔记本里启动的写法（不必导入仓库里的 ipynb）：第一格 `git clone` 后 `NB = json.load(open(<ipynb>))['cells']`，再定义 `go(i)` 执行 `NB[i]['source']`，依次 `go(2)`、`go(4)`、`go(6)`、`go(8)`、`go(12)`、`go(14)`。
@@ -133,7 +134,8 @@ python3 /content/basalt/colab/hf_model.py fetch OpenUncensored/NemoChonk-Nano-95
 # 2) 转换器：仓库同一 tag，Python 3.11 + PyTorch(CPU) + NumPy
 git clone -q --depth 1 --branch 2026-12-18.6 https://github.com/iamwavecut/ninfer-all /content/ninfer-src
 uv venv --python 3.11 /content/ninfer-venv
-uv pip install --python /content/ninfer-venv/bin/python torch numpy safetensors --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python /content/ninfer-venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python /content/ninfer-venv/bin/python numpy safetensors gguf   # 转换器没有 requirements 文件；缺 safetensors / gguf 都是导入时才报
 cd /content/ninfer-src
 /content/ninfer-venv/bin/python -m tools.convert --model /content/src/NemoChonk-Nano-95B-A7B-Uncensored \
     --recipe mistral5_mxfp4 --device cpu --rows-per-chunk 4096 --artifact-version 4 \
