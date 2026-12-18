@@ -16,7 +16,7 @@ PORT=${PORT:-8090}                # Colab itself listens on 8080
 CONTEXT=${CONTEXT:-262144}        # tokens per request (the model's limit is 1,048,576); each request reserves its KV at start
 CONCURRENCY=${CONCURRENCY:-4}     # requests served at the same time
 KV=${KV:-fp8}                     # fp8 = the model's own E4M3 rows (lossless); bf16 the same values in twice the bytes
-DRAFTS=${DRAFTS:-2}               # MTP draft tokens a round, 1..3; 0 turns drafting off
+DRAFTS=${DRAFTS:-1}               # MTP draft tokens a round, 1..3; 0 turns drafting off (G4, v1 artifact: 0/1/2/3 = 142/163/144-161/136 tok/s)
 EXPERTS=${EXPERTS:-device}        # device: routed experts on the card; host: in pinned RAM; disk: read from the file
 VISION=${VISION:-on}              # on: images accepted (3.1 GiB on the card); off: text only
 MEDIA_URLS=${MEDIA_URLS:-0}       # largest image the server may fetch from an http(s) URL, e.g. 20M; 0: only inline images
