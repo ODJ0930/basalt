@@ -30,6 +30,9 @@ else:
     START = ('cd /content/basalt && setsid nohup bin/basalt serve --config /content/basalt_config.json '
              '--api-key "$(cat /content/basalt_api_key.txt)" > /content/basalt-server.log 2>&1 < /dev/null &')
 MAX_RESTARTS = 3          # per hour, so a server that crashes on start does not loop
+# ninfer_serve.sh may put image_notes_proxy.py in front of the server; its PID file is there while it should be running
+PROXY_PID = Path("/content/ninfer_proxy.pid")
+PROXY_START = "set -a; . /content/ninfer_serve.env; set +a; bash /content/basalt/colab/ninfer_serve.sh proxy"
 
 
 def get(url):
@@ -91,6 +94,14 @@ try:
                 restarts.append(time.time())
             elif minute % 10 == 0:
                 print(f"\n{now()} the server keeps exiting; not restarting. See: tail -50 {SERVER_LOG}", flush=True)
+        if ENGINE == "ninfer" and PROXY_PID.exists() and server_running():
+            try:
+                proxy_up = Path(f"/proc/{int(PROXY_PID.read_text())}").exists()
+            except Exception:
+                proxy_up = False
+            if not proxy_up:
+                print(f"\n{now()} the image notes proxy is gone; starting it again", flush=True)
+                subprocess.run(["bash", "-c", PROXY_START], capture_output=True)
         if URL_FILE.exists():
             if running("[c]loudflared tunnel") and answers(URL_FILE.read_text().strip()):
                 tunnel_misses = 0

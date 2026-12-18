@@ -5,6 +5,10 @@
 # the server with the new settings. The settings are saved to /content/ninfer_serve.env, which keepalive.py uses to start a
 # dead server again.
 #
+# With IMAGE_NOTES=on (the default while VISION is on) clients talk to image_notes_proxy.py on $PORT and the server itself
+# listens on the next port: the proxy replaces the images of earlier turns with text, without which a conversation that
+# holds an image reuses no prompt at all. `ninfer_serve.sh proxy` starts only the proxy again.
+#
 # Defaults are for Mistral 5 Nano (NemoChonk Nano 95B-A7B) on one RTX PRO 6000 Blackwell: every weight on the card, the
 # model's own FP8 (E4M3) KV rows, two MTP drafts a round (the fastest in NInfer-all's measurements; drafts run while one
 # request is active), the image encoder resident. See colab/DESIGN_NemoChonk_Nano_NInfer.md.
@@ -20,12 +24,33 @@ DRAFTS=${DRAFTS:-2}               # MTP draft tokens a round, 1..3; 0 turns draf
 EXPERTS=${EXPERTS:-device}        # device: routed experts on the card; host: in pinned RAM; disk: read from the file
 VISION=${VISION:-on}              # on: images accepted (3.1 GiB on the card); off: text only
 MEDIA_URLS=${MEDIA_URLS:-0}       # largest image the server may fetch from an http(s) URL, e.g. 20M; 0: only inline images
+IMAGE_NOTES=${IMAGE_NOTES:-on}    # on: image_notes_proxy.py in front (see above); off: clients reach the server directly
 EXTRA=${EXTRA:-}                  # more ninfer-serve flags, space separated
 KEYFILE=/content/basalt_api_key.txt
 LOG=/content/ninfer-server.log
 PIDFILE=/content/ninfer.pid
 BIN=/opt/ninfer/multi
 TEMPLATE=/opt/ninfer/chat_templates/mistral5.jinja
+PROXY_PIDFILE=/content/ninfer_proxy.pid
+PROXY_LOG=/content/ninfer-proxy.log
+[ "$VISION" = on ] || IMAGE_NOTES=off
+SERVER_PORT=$PORT
+[ "$IMAGE_NOTES" = on ] && SERVER_PORT=$((PORT + 1))
+
+# (re)starts the proxy on $PORT, or stops it when IMAGE_NOTES is off
+proxy() {
+  if [ -s "$PROXY_PIDFILE" ] && kill -0 "$(cat "$PROXY_PIDFILE")" 2>/dev/null; then
+    kill -TERM "$(cat "$PROXY_PIDFILE")" 2>/dev/null || true
+    for _ in $(seq 20); do kill -0 "$(cat "$PROXY_PIDFILE")" 2>/dev/null || break; sleep 0.5; done
+  fi
+  rm -f "$PROXY_PIDFILE"
+  [ "$IMAGE_NOTES" = on ] || return 0
+  setsid nohup python3 "$(dirname "$(readlink -f "$0")")/image_notes_proxy.py" --listen "$PORT" --upstream "$SERVER_PORT" \
+    >> "$PROXY_LOG" 2>&1 < /dev/null &
+  echo $! > "$PROXY_PIDFILE"
+  echo "image notes proxy started (pid $!): port $PORT -> $SERVER_PORT; log: $PROXY_LOG"
+}
+if [ "${1:-}" = proxy ]; then proxy; exit 0; fi
 
 [ -s "$ROOT/.image" ] || { echo "no NInfer-all root in $ROOT: wait for ninfer_image.sh" >&2; exit 1; }
 [ -s "$MODEL" ] || { echo "no artifact at $MODEL: wait for ninfer_model.py fetch" >&2; exit 1; }
@@ -44,6 +69,7 @@ DRAFTS='$DRAFTS'
 EXPERTS='$EXPERTS'
 VISION='$VISION'
 MEDIA_URLS='$MEDIA_URLS'
+IMAGE_NOTES='$IMAGE_NOTES'
 EXTRA='$EXTRA'
 EOF
 
@@ -96,7 +122,7 @@ mkdir -p "$CONF_DIR"
     echo "model = /models/${MODEL#/content/models/}"
     echo "model-id = $NAME"
     echo "host = 127.0.0.1"
-    echo "port = $PORT"
+    echo "port = $SERVER_PORT"
     echo "api-key = $(cat "$KEYFILE")"
     echo "max-context = $CONTEXT"
     echo "max-concurrency = $CONCURRENCY"
@@ -130,7 +156,8 @@ setsid nohup chroot "$ROOT" /usr/bin/env -i \
   /bin/bash -c 'ulimit -l unlimited 2>/dev/null; cd /models && exec "$0" --config /run/ninfer/serve.ini "$@"' \
   "$BIN/ninfer-serve" "${ARGS[@]}" > "$LOG" 2>&1 < /dev/null &
 echo $! > "$PIDFILE"
-echo "NInfer-all started (pid $!), model id \"$NAME\", port $PORT; log: $LOG"
+echo "NInfer-all started (pid $!), model id \"$NAME\", port $SERVER_PORT; log: $LOG"
+proxy
 grep -v "^api-key" "$CONF" | sed 's/^/  /'
 [ -n "$EXTRA" ] && echo "  extra flags: $EXTRA"
 true
