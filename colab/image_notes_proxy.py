@@ -258,6 +258,11 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64
 
+    def handle_error(self, request, client_address):
+        error = sys.exc_info()[1]
+        if not isinstance(error, (ConnectionError, TimeoutError)):   # a client that left is not worth a traceback
+            log(f"request failed: {type(error).__name__}: {error}")
+
 
 if __name__ == "__main__":
     NOTES = Notes(args.notes)
