@@ -1,6 +1,6 @@
 # 工程设计：NemoChonk Nano 95B-A7B Uncensored（Mistral 5 Nano Preview）× NInfer-all × Colab G4
 
-- 状态：**2026-12-18 已在 Colab G4 上跑通并对外提供**（v1 成品，7 项验收脚本全过，固定域名隧道已开并从 Mac 验证，实测数据见 §0）；v2 权重同日自转并通过校验，但**服务仍在用 v1**；切到 v2、重测草稿数、去拒答对比（§8 第 10 项）未做。§2 的"已核实"指核对了文档/仓库/HF 元数据，§0 才是实测
+- 状态：**2026-12-18 已在 Colab G4 上跑通并对外提供，当前服务用自转的 v2 成品 + 2 个草稿**（7 项验收全过，固定域名隧道已开并从 Mac 验证，实测数据见 §0）；去拒答对比（§8 第 10 项）未做。§2 的"已核实"指核对了文档/仓库/HF 元数据，§0 才是实测
 - 入口：`NemoChonk_Nano_Uncensored_NInfer_Colab.ipynb`
 - 目标：下次一句"启动 NemoChonk"就能照本文件把模型拉起来，沿用现有的固定域名、API key、小网盘、保活。
 - 归属：与 `Qwen4_35B_Uncensored_vLLM_Colab.ipynb` 并列的新 LLM 模板；旧笔记本保留。
@@ -27,12 +27,16 @@
 | 隧道（§8 第 11 项） | 命名隧道连上；公网不带 key 401，带 key `/v1/models` 200；从 Mac 发一条聊天 161 token 往返 1.5 秒 |
 | v2 自转换（CPU） | 下载源权重 63.3 GB 约 4 分钟；`tools.convert` 写出 1532 个对象用时 **350.7 秒**，成品 62,048,770,048 字节（57.79 GiB）；`pack verify` 通过，用时 2 分 19 秒。之后的哈希、写 meta、删源、传小网盘在写本记录时还在跑 |
 
-对比 NInfer 在 Workstation 版上的公布数字（无草稿 191.9、4 路 403.7）：这台 Colab 卡约为其 **72–74%**（ECC + Server Edition/虚拟化；属推断，未单独拆分原因）。带草稿的公布值 275.4 这里达不到，因为这份去拒答权重的草稿接受率低——所以默认草稿数改成 **1**。
+**切到 v2 后（同日 08:43 UTC，每档 3 轮）**：加载 8.3–8.6 秒（权重 57.6 GiB）；单路解码 草稿 0 / 1 / 2 个 = **141–144 / 175–184 / 181–201 tok/s**（接受率 — / 55–63% / 42–53%）；4 路并发合计约 300；`test.py` 706 token 181.7 tok/s；带识图和工具调用的 7 项验收全过。v2 上 2 个草稿最快，所以默认草稿数是 **2**（只在用 v1 成品时改 1）。v2 的显存占用没有单独记录。
+
+对比 NInfer 在 Workstation 版上的公布数字（无草稿 191.9、4 路 403.7）：这台 Colab 卡约为其 **72–74%**（ECC + Server Edition/虚拟化；属推断，未单独拆分原因）。带草稿的公布值 275.4 这里达不到：去拒答权重的草稿接受率偏低（v1 更低）。
 
 实跑中修掉的问题（均已推送）：
 - Colab 容器里 `mount -t proc` 被拒（`cannot mount proc read-only`）→ 改为 `mount --rbind /proc`；`ninfer-serve` 连 `--version` 都要读 `/proc/self/exe`，所以镜像脚本自检前就得挂。`vllm_serve.sh` 同样改了（**未重跑验证**）。
 - `/proc` 挂进根目录后 `du` 会失败 → 加 `-x`。
 - 转换器虚拟环境缺 `safetensors`、`gguf`（脚本原先只装 torch + numpy）→ 已补。
+- 保活用 Python 默认 User-Agent 探测公网地址，被 Cloudflare 以 403（error 1010）拦截，于是每 3 分钟误判隧道失效并重开一次 → `keepalive.py` 改发自己的 User-Agent。
+- 服务在跑时重跑第 2 步会 `cp` 覆写正被映射的驱动库 → 改成 `--remove-destination`（切换权重时本次没走第 2 步，直接 `ninfer_model.py fetch --weights v2` 再重启）。
 - 单元格重跑时 API key 文件已存在且大小相同，`sdrive.get` 跳过了取回 → 加 `force=True`。
 
 用 Chrome 自动化在一本空的 Drive 笔记本里启动的写法（不必导入仓库里的 ipynb）：第一格 `git clone` 后 `NB = json.load(open(<ipynb>))['cells']`，再定义 `go(i)` 执行 `NB[i]['source']`，依次 `go(2)`、`go(4)`、`go(6)`、`go(8)`、`go(12)`、`go(14)`。隧道：中断保活 → `go(2)`（读 `CF_*` 密钥，需先在 🔑 面板给这本笔记本开访问权限）→ 运行 `tunnel.sh` 并把输出重定向到文件（它会打印 API key）→ `go(14)`。笔记本属于第二个 Google 账号，链接要带 `?authuser=1`。在 `!` 行里打 `[`、`'` 会被编辑器自动补全成多余字符，尽量避开或用 `%%bash`。
@@ -172,7 +176,7 @@ expert-residency    = device
 embedding-residency = device
 kv-dtype            = fp8
 spec                = mtp
-draft-tokens        = 1
+draft-tokens        = 2
 vision              = true
 vision-residency    = resident
 chat-template       = /opt/ninfer/chat_templates/mistral5.jinja
@@ -185,7 +189,7 @@ chat-template       = /opt/ninfer/chat_templates/mistral5.jinja
 | `max-context` | 262144 | 沿用之前的选择，也是去拒答卡片示例的值；模型上限 1,048,576 |
 | `max-concurrency` | 4 | 4 路合计 ~400 tok/s；多路时不打草稿。只单人用可设 1 |
 | `kv-dtype` | `fp8` | 默认，等于模型自带 E4M3 KV，无损。有损的 `nvfp4`/`rk*` 对答案的影响"未测量"，不用 |
-| `spec` / `draft-tokens` | `mtp` / 1 | 文档在基座权重上测得 2 最快（236.7 对 3 个的 222.0、不打草稿 163.6）；**G4 + v1 去拒答成品实测 1 最快**（§0），换 v2 后要重测 |
+| `spec` / `draft-tokens` | `mtp` / 2 | 文档在基座权重上测得 2 最快；G4 实测 **v2 成品 2 最快、v1 成品 1 最快**（§0） |
 | `vision` | 开，`resident` | 3.1 GiB 放得下；客户端发 base64 图片。远程图片 URL 默认拒绝，要用再加 `media-urls = 20M` |
 | `chat-template` | 仓库的 `mistral5.jinja` | 成品内置模板没有工具调用 |
 | 采样 | 不设 | 引擎对该模型默认 temp 1 / top-p 1 / min-p 0.005 |
