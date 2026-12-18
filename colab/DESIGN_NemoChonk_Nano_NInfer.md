@@ -1,6 +1,6 @@
 # 工程设计：NemoChonk Nano 95B-A7B Uncensored（Mistral 5 Nano Preview）× NInfer-all × Colab G4
 
-- 状态：**2026-12-18 已在 Colab G4 上跑通**（v1 成品，7 项验收脚本全过，实测数据见 §0）；v2 权重的自转换同日在后台启动，结果和去拒答对比（§8 第 10 项）、隧道（第 11 项）未做。§2 的"已核实"指核对了文档/仓库/HF 元数据，§0 才是实测
+- 状态：**2026-12-18 已在 Colab G4 上跑通并对外提供**（v1 成品，7 项验收脚本全过，固定域名隧道已开并从 Mac 验证，实测数据见 §0）；v2 权重同日自转完成（350 秒），校验/上传结果与去拒答对比（§8 第 10 项）未做。§2 的"已核实"指核对了文档/仓库/HF 元数据，§0 才是实测
 - 入口：`NemoChonk_Nano_Uncensored_NInfer_Colab.ipynb`
 - 目标：下次一句"启动 NemoChonk"就能照本文件把模型拉起来，沿用现有的固定域名、API key、小网盘、保活。
 - 归属：与 `Qwen4_35B_Uncensored_vLLM_Colab.ipynb` 并列的新 LLM 模板；旧笔记本保留。
@@ -24,16 +24,18 @@
 | 草稿与并发 | `max-concurrency 4` 下单请求独跑**仍打草稿**（§8 第 4 项的答案） |
 | 三档思考 / 工具调用 / 识图 | 全部通过；推理内容单独返回；v1 成品 + 仓库的 `mistral5.jinja` 工具调用正常 |
 | 存小网盘 | 约 20 MB/s，59 GiB 约 50 分钟（30 块 × 2 GB） |
+| 隧道（§8 第 11 项） | 命名隧道连上；公网不带 key 401，带 key `/v1/models` 200；从 Mac 发一条聊天 161 token 往返 1.5 秒 |
+| v2 自转换（CPU） | 下载源权重 63.3 GB 约 4 分钟；`tools.convert` 写出 1532 个对象用时 **350.7 秒**（不是原先担心的数小时） |
 
 对比 NInfer 在 Workstation 版上的公布数字（无草稿 191.9、4 路 403.7）：这台 Colab 卡约为其 **72–74%**（ECC + Server Edition/虚拟化；属推断，未单独拆分原因）。带草稿的公布值 275.4 这里达不到，因为这份去拒答权重的草稿接受率低——所以默认草稿数改成 **1**。
 
 实跑中修掉的问题（均已推送）：
 - Colab 容器里 `mount -t proc` 被拒（`cannot mount proc read-only`）→ 改为 `mount --rbind /proc`；`ninfer-serve` 连 `--version` 都要读 `/proc/self/exe`，所以镜像脚本自检前就得挂。`vllm_serve.sh` 同样改了（**未重跑验证**）。
 - `/proc` 挂进根目录后 `du` 会失败 → 加 `-x`。
-- 转换器虚拟环境缺 `safetensors`、`gguf`（脚本原先只装 torch + numpy）→ 已补。v2 转换 08:28 UTC 起跑，单线程，前 11/1528 个张量用了约 80 秒，**总时长未知**（粗估数小时）。
+- 转换器虚拟环境缺 `safetensors`、`gguf`（脚本原先只装 torch + numpy）→ 已补。
 - 单元格重跑时 API key 文件已存在且大小相同，`sdrive.get` 跳过了取回 → 加 `force=True`。
 
-用 Chrome 自动化在一本空的 Drive 笔记本里启动的写法（不必导入仓库里的 ipynb）：第一格 `git clone` 后 `NB = json.load(open(<ipynb>))['cells']`，再定义 `go(i)` 执行 `NB[i]['source']`，依次 `go(2)`、`go(4)`、`go(6)`、`go(8)`、`go(12)`、`go(14)`。
+用 Chrome 自动化在一本空的 Drive 笔记本里启动的写法（不必导入仓库里的 ipynb）：第一格 `git clone` 后 `NB = json.load(open(<ipynb>))['cells']`，再定义 `go(i)` 执行 `NB[i]['source']`，依次 `go(2)`、`go(4)`、`go(6)`、`go(8)`、`go(12)`、`go(14)`。隧道：中断保活 → `go(2)`（读 `CF_*` 密钥，需先在 🔑 面板给这本笔记本开访问权限）→ 运行 `tunnel.sh` 并把输出重定向到文件（它会打印 API key）→ `go(14)`。笔记本属于第二个 Google 账号，链接要带 `?authuser=1`。在 `!` 行里打 `[`、`'` 会被编辑器自动补全成多余字符，尽量避开或用 `%%bash`。
 
 ## 1. 结论（先看这段）
 
