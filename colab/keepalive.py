@@ -1,5 +1,5 @@
-"""Keeps a Colab runtime busy and the LLM server (basalt, or vLLM from vllm_serve.sh) and the tunnel up. Run it as the notebook's
-last cell and leave it running:
+"""Keeps a Colab runtime busy and the LLM server (basalt, vLLM from vllm_serve.sh, or NInfer-all from ninfer_serve.sh) and the
+tunnel up. Run it as the notebook's last cell and leave it running:
 
     !python3 /content/basalt/colab/keepalive.py
 
@@ -16,15 +16,30 @@ from datetime import datetime
 from pathlib import Path
 
 URL_FILE = Path("/content/basalt_public_url.txt")
-VLLM = Path("/content/vllm_serve.env").exists()   # written by vllm_serve.sh
-if VLLM:
-    SERVER_LOG = "/content/vllm-server.log"
-    START = "set -a; . /content/vllm_serve.env; set +a; bash /content/basalt/colab/vllm_serve.sh"
+# vllm_serve.sh and ninfer_serve.sh save their settings to an env file and the server's PID to a pid file; the engine whose
+# settings were written last is the one this VM serves. Without either file it is basalt.
+ENGINES = {"vllm": ("/content/vllm_serve.env", "/content/vllm.pid", "/content/vllm-server.log", "vllm_serve.sh"),
+           "ninfer": ("/content/ninfer_serve.env", "/content/ninfer.pid", "/content/ninfer-server.log", "ninfer_serve.sh")}
+ENGINE = max((e for e in ENGINES if Path(ENGINES[e][0]).exists()),
+             key=lambda e: Path(ENGINES[e][0]).stat().st_mtime, default="basalt")
+if ENGINE != "basalt":
+    ENV_FILE, PID_FILE, SERVER_LOG, SCRIPT = ENGINES[ENGINE]
+    START = f"set -a; . {ENV_FILE}; set +a; bash /content/basalt/colab/{SCRIPT}"
 else:
     SERVER_LOG = "/content/basalt-server.log"
     START = ('cd /content/basalt && setsid nohup bin/basalt serve --config /content/basalt_config.json '
              '--api-key "$(cat /content/basalt_api_key.txt)" > /content/basalt-server.log 2>&1 < /dev/null &')
 MAX_RESTARTS = 3          # per hour, so a server that crashes on start does not loop
+
+
+def get(url):
+    """GET with the API key: a server may ask for it on /health too."""
+    try:
+        key = Path("/content/basalt_api_key.txt").read_text().strip()
+    except OSError:
+        key = ""
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"} if key else {}),
+                                  timeout=15)
 
 
 def now():
@@ -36,25 +51,25 @@ def running(pattern):
 
 
 def server_running():
-    if not VLLM:
+    if ENGINE == "basalt":
         return running("[s]erve.server")
-    try:   # vllm_serve.sh keeps the server's PID
-        return Path(f"/proc/{int(Path('/content/vllm.pid').read_text())}").exists()
+    try:   # the serve script keeps the server's PID
+        return Path(f"/proc/{int(Path(PID_FILE).read_text())}").exists()
     except Exception:
         return False
 
 
 def loaded():
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8090/health", timeout=15) as r:
-            return r.status == 200 if VLLM else bool(json.load(r).get("loaded"))
+        with get("http://127.0.0.1:8090/health") as r:
+            return bool(json.load(r).get("loaded")) if ENGINE == "basalt" else r.status == 200
     except Exception:
         return False
 
 
 def answers(url):
     try:
-        with urllib.request.urlopen(url + "/health", timeout=15) as r:
+        with get(url + "/health") as r:
             return r.status == 200
     except Exception:
         return False
@@ -62,7 +77,7 @@ def answers(url):
 
 restarts = []
 tunnel_misses = 0
-print(f"{now()} keepalive on: checks every minute, a status line every 10 minutes", flush=True)
+print(f"{now()} keepalive on ({ENGINE}): checks every minute, a status line every 10 minutes", flush=True)
 try:
     for minute in range(10 ** 9):
         if not server_running():

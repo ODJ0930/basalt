@@ -1,6 +1,7 @@
 """Fetches a Hugging Face checkpoint (a folder of safetensors shards) onto the VM disk, and keeps a copy on the 小网盘 file server.
 
-    python3 hf_model.py fetch REPO DEST [--sdrive PREFIX]   # from the file server when a complete copy is there, else Hugging Face
+    python3 hf_model.py fetch REPO DEST [--sdrive PREFIX] [--revision REV]   # from the file server when a complete copy is
+                                                                             # there, else Hugging Face (REV: a commit or branch)
     python3 hf_model.py save DEST PREFIX                      # upload DEST to the file server, then its manifest
 
 Hugging Face downloads go through aria2 (several files at once, 8 ranged connections each, resumable): Hugging Face rate-limits
@@ -37,10 +38,10 @@ def hf_token():
     return tok
 
 
-def hf_listing(repo):
-    """{path: size} of every file in the repo's main branch."""
+def hf_listing(repo, revision="main"):
+    """{path: size} of every file in the repo at a revision (a branch or a commit)."""
     headers = {"Authorization": f"Bearer {hf_token()}"} if hf_token() else {}
-    url = f"https://huggingface.co/api/models/{repo}/tree/main?recursive=1"
+    url = f"https://huggingface.co/api/models/{repo}/tree/{revision}?recursive=1"
     for i in range(10):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
@@ -58,17 +59,17 @@ def missing(dest, files):
             if not (dest / p).exists() or (dest / p).stat().st_size != size or Path(f"{dest / p}.aria2").exists()]
 
 
-def fetch_hf(repo, dest, files):
+def fetch_hf(repo, dest, files, revision="main"):
     if subprocess.run(["which", "aria2c"], capture_output=True).returncode != 0:
         subprocess.run("flock /tmp/basalt-apt.lock apt-get -qq install -y aria2 > /dev/null", shell=True, check=True)
     total = sum(files.values())
-    log(f"{repo}: {len(files)} files, {total / 1e9:.1f} GB")
+    log(f"{repo}@{revision}: {len(files)} files, {total / 1e9:.1f} GB")
     for attempt in range(1, 31):
         todo = missing(dest, files)
         if not todo:
             return
         lst = dest.parent / f".{dest.name}.aria2-input"
-        lst.write_text("".join(f"https://huggingface.co/{repo}/resolve/main/{p}\n  out={p}\n" for p in todo))
+        lst.write_text("".join(f"https://huggingface.co/{repo}/resolve/{revision}/{p}\n  out={p}\n" for p in todo))
         auth = [f"--header=Authorization: Bearer {hf_token()}"] if hf_token() else []
         log(f"attempt {attempt}: {len(todo)} files to go")
         subprocess.run(["aria2c", "-c", "-j", "4", "-x", "8", "-s", "8", "-k", "64M", "--file-allocation=none",
@@ -97,8 +98,8 @@ def cmd_fetch(a):
         else:
             log("no complete copy on the file server: downloading from Hugging Face")
     if files is None:
-        files = hf_listing(a.repo)
-        fetch_hf(a.repo, dest, files)
+        files = hf_listing(a.repo, a.revision)
+        fetch_hf(a.repo, dest, files, a.revision)
         manifest.write_text(json.dumps(files, indent=1))
     bad = missing(dest, files)
     if bad:
@@ -126,6 +127,7 @@ def cmd_save(a):
 ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 sub = ap.add_subparsers(dest="cmd", required=True)
 s = sub.add_parser("fetch"); s.add_argument("repo"); s.add_argument("dest"); s.add_argument("--sdrive")
+s.add_argument("--revision", default="main")
 s = sub.add_parser("save"); s.add_argument("dest"); s.add_argument("prefix")
 args = ap.parse_args()
 {"fetch": cmd_fetch, "save": cmd_save}[args.cmd](args)
