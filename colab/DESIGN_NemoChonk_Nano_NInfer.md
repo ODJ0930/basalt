@@ -37,6 +37,7 @@
 - 转换器虚拟环境缺 `safetensors`、`gguf`（脚本原先只装 torch + numpy）→ 已补。
 - 保活用 Python 默认 User-Agent 探测公网地址，被 Cloudflare 以 403（error 1010）拦截，于是每 3 分钟误判隧道失效并重开一次 → `keepalive.py` 改发自己的 User-Agent。
 - 服务在跑时重跑第 2 步会 `cp` 覆写正被映射的驱动库 → 改成 `--remove-destination`（切换权重时本次没走第 2 步，直接 `ninfer_model.py fetch --weights v2` 再重启）。
+- **对话里只要有一张图，提示缓存就整段失效**（引擎已知限制，上游 issue #971 未修，`2026-12-18.8` 的更新说明里也没提）。实测：纯文字对话和工具循环都能复用到上一次请求的末尾（6.5k 和 3 万 token 都是 99.9%）；历史里带一张图后，之后每一轮都是 `cache 0`，连图片之前的文字前缀也不复用。服务日志里 `started` 行带 `media N` 的请求全部未命中。10 万 token 的带图会话每次请求要重算约 9 秒。绕开办法：智能体会话里不要留图片（看完图另开会话），或在服务前加一层把历史里的旧图片换成文字占位的代理（未做）。
 - 单元格重跑时 API key 文件已存在且大小相同，`sdrive.get` 跳过了取回 → 加 `force=True`。
 
 用 Chrome 自动化在一本空的 Drive 笔记本里启动的写法（不必导入仓库里的 ipynb）：第一格 `git clone` 后 `NB = json.load(open(<ipynb>))['cells']`，再定义 `go(i)` 执行 `NB[i]['source']`，依次 `go(2)`、`go(4)`、`go(6)`、`go(8)`、`go(12)`、`go(14)`。隧道：中断保活 → `go(2)`（读 `CF_*` 密钥，需先在 🔑 面板给这本笔记本开访问权限）→ 运行 `tunnel.sh` 并把输出重定向到文件（它会打印 API key）→ `go(14)`。笔记本属于第二个 Google 账号，链接要带 `?authuser=1`。在 `!` 行里打 `[`、`'` 会被编辑器自动补全成多余字符，尽量避开或用 `%%bash`。
