@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>调用面板</title>
+<!--
+  The call panel of the NInfer-all server. One file, no dependencies. It is served at /panel by colab/panel.py (on your own
+  computer, which adds the API key) and by colab/image_notes_proxy.py (next to the server, where the page asks for the key).
+  Every 5 seconds it reads the server's own /stats, /metrics and /slots, and /panel/requests (the request records of the
+  server's log) where the proxy offers it. Rates over time are differences between two readings, kept since the page opened.
+-->
+<style>
+:root {
+  color-scheme: light;
+  --plane: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --border: rgba(11,11,11,.10); --series: #257de0; --track: #cce3fd; --wash: rgba(11,11,11,.04);
+  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --plane: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
+    --border: rgba(255,255,255,.10); --series: #338ced; --track: #0e3d7e; --wash: rgba(255,255,255,.05);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plane); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 20px 20px 48px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 16px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+h2 { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
+.muted { color: var(--ink2); }
+.small { font-size: 12px; }
+#status { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+#status i { font-style: normal; font-weight: 700; }
+#status.good i { color: var(--good); } #status.critical i { color: var(--critical); } #status.idle i { color: var(--ink2); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.grid { display: grid; gap: 12px; margin-bottom: 12px; }
+.tiles { grid-template-columns: repeat(2, 1fr); }
+@media (min-width: 640px) { .tiles { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 1100px) { .tiles { grid-template-columns: repeat(6, 1fr); } }
+.charts, .two { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
+.tile .label { color: var(--ink2); font-size: 13px; }
+.tile .value { font-size: 28px; font-weight: 600; line-height: 1.25; margin: 2px 0; }
+.tile .value small { font-size: 14px; font-weight: 400; color: var(--ink2); margin-left: 4px; }
+.tile .sub { color: var(--ink2); font-size: 12px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 20px 0 8px; }
+.row h2 { margin: 0; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg label { padding: 3px 10px; font-size: 13px; cursor: pointer; color: var(--ink2); }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label:has(input:checked) { background: var(--wash); color: var(--ink); font-weight: 600; }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--series); outline-offset: -2px; }
+.chart { position: relative; margin-top: 8px; }
+.chart svg { display: block; width: 100%; height: 170px; }
+.chart text { font-size: 11px; fill: var(--ink2); font-variant-numeric: tabular-nums; }
+.chart text.end { fill: var(--ink); font-size: 12px; font-weight: 600; }
+.chart text.empty { font-size: 13px; }
+.tip { position: absolute; top: 0; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+  padding: 4px 8px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.12); display: none; }
+.tip b { font-size: 13px; }
+.meter { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; margin: 6px 0 4px; }
+.meter div { height: 100%; width: 0; background: var(--series); border-radius: 4px; }
+.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px 16px; margin-top: 10px; }
+.kv div b { display: block; font-size: 18px; font-weight: 600; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th { text-align: left; font-weight: 500; color: var(--ink2); white-space: nowrap; padding: 6px 10px; border-bottom: 1px solid var(--axis); }
+td { padding: 6px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; vertical-align: middle; }
+tr:last-child td { border-bottom: 0; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+td .meter { width: 140px; display: inline-block; vertical-align: middle; margin: 0 8px 0 0; }
+details { margin-top: 12px; }
+summary { cursor: pointer; color: var(--ink2); font-size: 13px; }
+#keybox { display: none; margin-bottom: 12px; }
+#keybox form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+input[type=password] { font: inherit; padding: 6px 10px; border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); color: var(--ink); min-width: 280px; }
+button { font: inherit; padding: 6px 14px; border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); color: var(--ink); cursor: pointer; }
+button:hover { background: var(--wash); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>调用面板</h1>
+    <span class="muted" id="model"></span>
+    <span id="status" class="idle" role="status"><i>○</i><span>正在连接…</span></span>
+  </header>
+
+  <section class="card" id="keybox">
+    <h2>需要 API 密钥</h2>
+    <div class="muted small">密钥只保存在这个浏览器里，只发给本页所在的服务器。</div>
+    <form id="keyform"><input type="password" id="key" autocomplete="off" placeholder="API 密钥" aria-label="API 密钥"><button>保存</button></form>
+  </section>
+
+  <section class="grid tiles" id="tiles"></section>
+
+  <div class="row">
+    <h2>随时间变化</h2>
+    <span class="seg" role="radiogroup" aria-label="时间范围">
+      <label><input type="radio" name="range" value="5" checked>5 分钟</label>
+      <label><input type="radio" name="range" value="15">15 分钟</label>
+      <label><input type="radio" name="range" value="60">1 小时</label>
+    </span>
+    <span class="muted small">从打开本页起记录，每 5 秒一个点</span>
+  </div>
+  <section class="grid charts">
+    <figure class="card" style="margin:0"><h2>生成速度</h2><div class="muted small">所有请求合计，token/秒</div><div class="chart" id="c-dec"></div></figure>
+    <figure class="card" style="margin:0"><h2>重算的提示词</h2><div class="muted small">没命中缓存、实际计算的部分，token/秒</div><div class="chart" id="c-pre"></div></figure>
+    <figure class="card" style="margin:0"><h2>同时处理的请求</h2><div class="muted small" id="c-run-sub">个</div><div class="chart" id="c-run"></div></figure>
+  </section>
+  <details id="samples"><summary>数据表（上面三张图的原始数据）</summary><div class="card scroll" style="margin-top:8px"><table id="t-samples"></table></div></details>
+
+  <div class="row"><h2>显卡和缓存</h2></div>
+  <section class="grid two">
+    <div class="card"><h2>显存</h2><div class="meter"><div id="m-vram"></div></div><div class="small muted" id="vram"></div>
+      <div class="kv"><div><span class="muted small">利用率</span><b id="g-util">–</b></div><div><span class="muted small">温度</span><b id="g-temp">–</b></div><div><span class="muted small">功耗</span><b id="g-power">–</b></div></div></div>
+    <div class="card"><h2>显卡上的上下文缓存</h2><div class="meter"><div id="m-kv"></div></div><div class="small muted" id="kv"></div>
+      <div class="kv"><div><span class="muted small">主机内存里的缓存</span><b id="host-kv">–</b></div><div><span class="muted small">单次请求上限</span><b id="ctx">–</b></div><div><span class="muted small">已运行</span><b id="uptime">–</b></div></div></div>
+  </section>
+
+  <div class="row"><h2>保留的会话</h2><span class="muted small">每个槽位留着一段对话的缓存，下一轮接着用</span></div>
+  <div class="card scroll"><table id="t-slots"></table></div>
+
+  <div class="row"><h2>最近的请求</h2><span class="muted small" id="req-note"></span></div>
+  <div class="card scroll"><table id="t-reqs"></table></div>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const SVG = 'http://www.w3.org/2000/svg';
+const EVERY = 5000;            // ms between readings
+const KEEP = 65 * 60 * 1000;   // readings older than this are dropped
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) k === 'text' ? e.textContent = v : e.setAttribute(k, v);
+  for (const kid of kids) e.append(kid);
+  return e;
+}
+function svg(tag, attrs) {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs || {})) k === 'text' ? e.textContent = v : e.setAttribute(k, v);
+  return e;
+}
+const full = n => Math.round(n).toLocaleString('en-US');
+const compact = new Intl.NumberFormat('zh-CN', {notation: 'compact', maximumFractionDigits: 1});
+const big = n => n >= 100000 ? compact.format(n) : full(n);
+const pct = (a, b) => b > 0 ? (100 * a / b).toFixed(1) + '%' : '–';
+const gib = b => (b / 2 ** 30).toFixed(1);
+const clock = ms => new Date(ms).toLocaleTimeString('zh-CN', {hour12: false});
+function span(sec) {
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return d ? `${d} 天 ${h} 小时` : h ? `${h} 小时 ${m} 分` : `${m} 分 ${Math.floor(sec % 60)} 秒`;
+}
+
+// ---- reading the server -------------------------------------------------------------------------------------------
+let key = localStorage.getItem('basalt_panel_key') || '';
+class NeedKey extends Error {}
+async function get(path, text) {
+  const r = await fetch(path, {headers: key ? {Authorization: 'Bearer ' + key} : {}, cache: 'no-store'});
+  if (r.status === 401) throw new NeedKey();
+  if (!r.ok) throw new Error((await r.json().catch(() => null))?.error?.message || 'HTTP ' + r.status);
+  return text ? r.text() : r.json();
+}
+function metrics(text) {   // Prometheus text -> {"name{labels}": value}
+  const out = {};
+  for (const line of text.split('\n')) {
+    if (!line || line[0] === '#') continue;
+    const cut = line.lastIndexOf(' ');
+    out[line.slice(0, cut)] = Number(line.slice(cut + 1));
+  }
+  return out;
+}
+const first = (m, name) => { for (const k in m) if (k === name || k.startsWith(name + '{')) return m[k]; };
+
+// ---- readings over time -------------------------------------------------------------------------------------------
+let samples = [];
+try {
+  const saved = JSON.parse(sessionStorage.getItem('basalt_panel_samples') || '[]');
+  if (Array.isArray(saved)) samples = saved.filter(s => s && Date.now() - s.at < KEEP);
+} catch (e) {}
+function remember(stats) {
+  const c = stats.counters || {}, r = stats.requests || {};
+  const s = {at: Date.now(), up: stats.uptime_seconds, dec: c.committed_decode_tokens, pre: c.computed_prefill_tokens,
+             reu: c.reused_prompt_tokens, run: r.running || 0, wait: r.waiting || 0};
+  if (samples.length && s.up < samples[samples.length - 1].up) samples = [];   // the server started again: counters are new
+  samples.push(s);
+  samples = samples.filter(x => s.at - x.at < KEEP);
+  try { sessionStorage.setItem('basalt_panel_samples', JSON.stringify(samples)); } catch (e) {}
+}
+const range = () => Number(document.querySelector('input[name=range]:checked').value) * 60000;
+function rate(field) {   // tokens per second between each reading and the one before it
+  const out = [];
+  for (let i = 1; i < samples.length; i++) {
+    const dt = samples[i].up - samples[i - 1].up;
+    if (dt > 0) out.push({at: samples[i].at, v: Math.max(0, samples[i][field] - samples[i - 1][field]) / dt});
+  }
+  return out;
+}
+
+// ---- one line chart: a single series, time on x ---------------------------------------------------------------------
+function scale(max) {
+  if (!(max > 0)) return {max: 1, step: 1};
+  const raw = max / 3, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+  return {max: Math.ceil(max / step) * step, step};
+}
+function chart(box, points, o) {
+  // x runs over the chosen range, or over what has been recorded while that is still shorter (at least a minute)
+  const now = Date.now(), x0 = Math.max(now - range(), Math.min(now - 60000, samples.length ? samples[0].at : now));
+  const W = Math.max(280, box.clientWidth), H = 170;
+  const L = 46, R = 58, T = 12, B = 24, pts = points.filter(p => p.at >= x0);
+  const y = o.max ? {max: o.max, step: o.step} : scale(Math.max(...pts.map(p => p.v), 0));
+  const X = at => L + (at - x0) / (now - x0) * (W - L - R), Y = v => T + (1 - v / y.max) * (H - T - B);
+  const fmt = o.fmt || (v => y.max >= 10000 ? compact.format(v) : full(v));
+  const root = svg('svg', {viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': o.name});
+  for (let v = 0; v <= y.max + 1e-9; v += y.step) {
+    root.append(svg('line', {x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: v ? 'var(--grid)' : 'var(--axis)', 'stroke-width': 1}));
+    root.append(svg('text', {x: L - 6, y: Y(v) + 4, 'text-anchor': 'end', text: fmt(v)}));
+  }
+  const fit = Math.max(2, Math.floor((W - L - R) / 72));   // time labels that fit side by side
+  const every = [15000, 30000, 60000, 120000, 300000, 900000, 1800000].find(ms => (now - x0) / ms <= fit) || 3600000;
+  for (let at = Math.ceil(x0 / every) * every; at <= now; at += every)
+    root.append(svg('text', {x: X(at), y: H - 6, 'text-anchor': 'middle', text: clock(at).slice(0, every < 60000 ? 8 : 5)}));
+  box.replaceChildren(root);
+  if (pts.length < 2) {
+    root.append(svg('text', {x: (L + W - R) / 2, y: (T + H - B) / 2, 'text-anchor': 'middle', class: 'empty', text: '正在收集数据…'}));
+    return;
+  }
+  let d = '';
+  pts.forEach((p, i) => { d += i ? (o.steps ? `H${X(p.at).toFixed(1)}V${Y(p.v).toFixed(1)}` : `L${X(p.at).toFixed(1)} ${Y(p.v).toFixed(1)}`) : `M${X(p.at).toFixed(1)} ${Y(p.v).toFixed(1)}`; });
+  const last = pts[pts.length - 1];
+  root.append(svg('path', {d: `${d}V${Y(0)}H${X(pts[0].at).toFixed(1)}Z`, fill: 'var(--series)', 'fill-opacity': .1}));
+  root.append(svg('path', {d, fill: 'none', stroke: 'var(--series)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
+  root.append(svg('circle', {cx: X(last.at), cy: Y(last.v), r: 4, fill: 'var(--series)', stroke: 'var(--surface)', 'stroke-width': 2}));
+  root.append(svg('text', {x: X(last.at) + 8, y: Y(last.v) + 4, class: 'end', text: fmt(last.v)}));
+  // hover: a hairline that snaps to the nearest reading, and one tooltip
+  const hair = svg('line', {y1: T, y2: H - B, stroke: 'var(--axis)', 'stroke-width': 1, visibility: 'hidden'});
+  const dot = svg('circle', {r: 4, fill: 'var(--series)', stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden'});
+  const tip = el('div', {class: 'tip'});
+  root.append(hair, dot);
+  box.append(tip);
+  const show = px => {
+    const at = x0 + (px / box.clientWidth * W - L) / (W - L - R) * (now - x0);
+    const p = pts.reduce((a, b) => Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a);
+    hair.setAttribute('x1', X(p.at)); hair.setAttribute('x2', X(p.at)); hair.setAttribute('visibility', 'visible');
+    dot.setAttribute('cx', X(p.at)); dot.setAttribute('cy', Y(p.v)); dot.setAttribute('visibility', 'visible');
+    tip.replaceChildren(el('b', {text: fmt(p.v) + ' ' + o.unit}), el('div', {class: 'muted', text: clock(p.at)}));
+    tip.style.display = 'block';
+    const left = X(p.at) / W * box.clientWidth;
+    tip.style.left = Math.min(Math.max(0, left + 10), box.clientWidth - tip.offsetWidth) + 'px';
+  };
+  box.onpointermove = e => { box._px = e.clientX - box.getBoundingClientRect().left; show(box._px); };
+  box.onpointerleave = () => { box._px = null; tip.style.display = 'none'; hair.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); };
+  if (box._px != null) show(box._px);   // the chart was drawn again under the pointer
+}
+
+// ---- the parts of the page ------------------------------------------------------------------------------------------
+const TILES = [['req', '完成的请求'], ['now', '正在处理'], ['hit', '缓存命中率'], ['dec', '生成速度'], ['mtp', 'MTP 草稿接受率'], ['out', '生成的 token']];
+for (const [id, label] of TILES)
+  $('tiles').append(el('div', {class: 'card tile'}, el('div', {class: 'label', text: label}), el('div', {class: 'value', id: 'v-' + id, text: '–'}), el('div', {class: 'sub', id: 's-' + id, text: '\u00a0'})));
+function tile(id, value, unit, sub) {
+  $('v-' + id).replaceChildren(value, ...(unit ? [el('small', {text: unit})] : []));
+  $('s-' + id).textContent = sub;
+}
+function table(t, head, rows, none) {
+  t.replaceChildren(el('thead', {}, el('tr', {}, ...head.map(([text, n]) => el('th', n ? {class: 'n', text} : {text})))));
+  const body = el('tbody');
+  for (const row of rows) body.append(el('tr', {}, ...row.map((cell, i) => {
+    const td = el('td', head[i][1] ? {class: 'n'} : {});
+    td.append(cell == null ? '–' : cell);
+    return td;
+  })));
+  if (!rows.length) body.append(el('tr', {}, el('td', {colspan: head.length, class: 'muted', text: none})));
+  t.append(body);
+}
+const meter = share => el('span', {class: 'meter'}, el('div', {style: `width:${Math.min(100, 100 * share).toFixed(1)}%`}));
+
+const ending = text => !text ? '完成' : text === 'stop token' ? '正常结束' : text === 'output limit' ? '到输出上限' : text.replace(/^tool calls (\d+)$/, '调用工具 $1 个');
+function requests(lines) {   // the server's "req#N …" log records -> one row per request, newest first
+  const open = {}, rows = [];
+  for (const line of lines) {
+    const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\.\d+\s+\w+\s+req#(\d+) ([^|]+?)(?: \| (.*))?$/.exec(line);
+    if (!m) continue;
+    const [, day, time, n, event, rest] = m, parts = (rest || '').split(' | ');
+    let r = open[n];
+    if (event === 'started' || !r) { r = open[n] = {n, notes: []}; rows.push(r); }
+    r.at = Date.parse(`${day}T${time}Z`);   // the log is in UTC
+    if (event === 'started') { r.state = '进行中'; r.mode = /non-stream/.test(parts[0]) ? '非流式' : '流式'; }
+    else { delete open[n]; r.state = event === 'done' ? ending(parts[1]) : rest ? `${event}：${rest}` : event; }
+    for (const p of parts) {
+      let x;
+      if ((x = /^([\d,]+) messages?$/.exec(p))) r.messages = x[1];
+      else if (p.startsWith('prompt ')) r.prompt = p.slice(7);
+      else if (p.startsWith('output ')) r.output = p.slice(7);
+      else if (p.startsWith('cache ')) r.cache = p.slice(6);
+      else if (p.startsWith('TTFT ')) r.ttft = p.slice(5);
+      else if (p.startsWith('total ')) r.total = p.slice(6);
+      else if (p.startsWith('decode ')) r.decode = p.slice(7);
+      else if (p.startsWith('mtp accepted ')) r.mtp = p.slice(13);
+      else if (/^(tools|media|thinking) /.test(p) && event === 'started') r.notes.push(p.replace('tools', '工具').replace('media', '图片').replace('thinking', '思考').replace(/, prepared.*/, ''));
+    }
+  }
+  return rows.reverse().slice(0, 100);
+}
+
+function draw(stats, m, slots, lines) {
+  const c = stats.counters || {}, r = stats.requests || {}, cap = stats.capacity || {}, occ = stats.occupancy || {};
+  $('model').textContent = stats.model || '';
+  const busy = r.running > 0;
+  $('status').className = busy ? 'good' : 'idle';
+  $('status').replaceChildren(el('i', {text: busy ? '●' : '○'}), el('span', {text: (busy ? `处理中 ${r.running} 个请求` : '空闲') + ' · ' + clock(Date.now()) + ' 更新'}));
+
+  tile('req', full(m['ninfer:requests_total'] ?? 0), '个', `失败 ${full(m['ninfer:requests_failed_total'] ?? 0)} · 被拒绝 ${full(m['ninfer:requests_rejected_total'] ?? 0)}`);
+  tile('now', full(r.running || 0), '个', `排队 ${r.waiting || 0} · 并发上限 ${cap.max_concurrency ?? '–'} · 峰值 ${r.peak_admitted ?? '–'}`);
+  const inWindow = samples.filter(s => s.at >= Date.now() - range()), a = inWindow[0], b = inWindow[inWindow.length - 1];
+  const recent = a && b && (b.reu - a.reu) + (b.pre - a.pre) > 0 ? ` · 所选时段 ${pct(b.reu - a.reu, (b.reu - a.reu) + (b.pre - a.pre))}` : '';
+  tile('hit', pct(c.reused_prompt_tokens, c.reused_prompt_tokens + c.computed_prefill_tokens), '', `命中 ${big(c.reused_prompt_tokens || 0)} · 重算 ${big(c.computed_prefill_tokens || 0)}${recent}`);
+  tile('dec', full(m['llamacpp:predicted_tokens_seconds'] ?? 0), 'token/秒', `预填充 ${full(m['llamacpp:prompt_tokens_seconds'] ?? 0)} token/秒（启动以来平均）`);
+  tile('mtp', pct(m['ninfer:draft_accepted_tokens_total'], m['ninfer:draft_tokens_total']), '', `${full(m['ninfer:draft_accepted_tokens_total'] ?? 0)} / ${full(m['ninfer:draft_tokens_total'] ?? 0)} 个草稿 token`);
+  tile('out', big(c.committed_decode_tokens || 0), '', `提示词共 ${big((c.reused_prompt_tokens || 0) + (c.computed_prefill_tokens || 0))} token`);
+
+  const used = first(m, 'ninfer:gpu_memory_used_bytes'), total = first(m, 'ninfer:gpu_memory_total_bytes');
+  $('m-vram').style.width = total ? (100 * used / total).toFixed(1) + '%' : '0';
+  $('vram').textContent = total ? `${gib(used)} / ${gib(total)} GiB（${pct(used, total)}）` : '没有显卡数据';
+  const util = first(m, 'ninfer:gpu_utilization_percent'), temp = first(m, 'ninfer:gpu_temperature_celsius'), power = first(m, 'ninfer:gpu_power_watts');
+  $('g-util').textContent = util == null ? '–' : util + '%';
+  $('g-temp').textContent = temp == null ? '–' : temp + ' °C';
+  $('g-power').textContent = power == null ? '–' : Math.round(power) + ' W';
+  const kvUsed = occ.device_main_kv_tokens ?? m['llamacpp:kv_cache_tokens'] ?? 0;
+  $('m-kv').style.width = cap.kv_capacity_tokens ? (100 * kvUsed / cap.kv_capacity_tokens).toFixed(1) + '%' : '0';
+  $('kv').textContent = `${full(kvUsed)} / ${full(cap.kv_capacity_tokens || 0)} token（${pct(kvUsed, cap.kv_capacity_tokens)}）`;
+  $('host-kv').textContent = `${gib(occ.host_kv_bytes || 0)} / ${gib(cap.host_kv_bytes || 0)} GiB`;
+  $('ctx').textContent = full(cap.max_context || 0);
+  $('uptime').textContent = span(stats.uptime_seconds || 0);
+
+  table($('t-slots'), [['槽位'], ['状态'], ['已缓存'], ['上次提示词', 1], ['检查点', 1]],
+    (Array.isArray(slots) ? slots : []).map(s => {
+      const cell = el('span', {}, meter((s.n_prompt_tokens_cache || 0) / (s.n_ctx || 1)), full(s.n_prompt_tokens_cache || 0) + ' token');
+      return ['#' + s.id, s.is_processing ? '● 处理中' : s.retained ? '已保留' : '空', cell, full(s.n_prompt_tokens || 0),
+              (s.checkpoints || []).map(k => full(k.frontier)).join('、') || null];
+    }), '没有保留的会话');
+
+  if (lines) {
+    $('req-note').textContent = '来自服务日志，最新的在上面；不含提示词和回答内容';
+    table($('t-reqs'), [['时间'], ['编号'], ['结果'], ['消息', 1], ['提示词', 1], ['缓存命中'], ['输出', 1], ['首字'], ['总耗时'], ['生成速度'], ['MTP 接受'], ['其它']],
+      requests(lines).map(q => [clock(q.at), '#' + q.n, q.state, q.messages, q.prompt, q.cache, q.output, q.ttft, q.total, q.decode, q.mtp,
+                               [q.mode, ...q.notes].filter(Boolean).join(' · ') || null]), '还没有请求');
+  } else {
+    $('req-note').textContent = '';
+    table($('t-reqs'), [['逐条请求记录']], [], '服务器旁边的代理还没有提供逐条记录（代理更新并重启后才有）。上面的累计数字和图表不受影响。');
+  }
+  charts();
+}
+function charts() {
+  const cap = window._cap || 4;
+  chart($('c-dec'), rate('dec'), {name: '生成速度', unit: 'token/秒'});
+  chart($('c-pre'), rate('pre'), {name: '重算的提示词', unit: 'token/秒'});
+  chart($('c-run'), samples.map(s => ({at: s.at, v: s.run})), {name: '同时处理的请求', unit: '个', steps: true, max: cap, step: cap > 8 ? Math.ceil(cap / 4) : 1, fmt: full});
+  if ($('samples').open) {
+    const dec = rate('dec'), pre = rate('pre');
+    table($('t-samples'), [['时间'], ['生成 token/秒', 1], ['重算提示词 token/秒', 1], ['同时处理', 1], ['排队', 1]],
+      samples.slice(1).map((s, i) => [clock(s.at), dec[i] ? full(dec[i].v) : null, pre[i] ? full(pre[i].v) : null, String(s.run), String(s.wait)]).reverse().slice(0, 120), '还没有数据');
+  }
+}
+
+async function tick() {
+  try {
+    const [stats, text, slots] = await Promise.all([get('stats'), get('metrics', true), get('slots')]);
+    let lines = null;
+    try { const got = await get('panel/requests'); if (Array.isArray(got.lines)) lines = got.lines; } catch (e) { if (e instanceof NeedKey) throw e; }
+    $('keybox').style.display = 'none';
+    window._cap = stats.capacity?.max_concurrency || 4;
+    $('c-run-sub').textContent = `个，上限 ${window._cap}`;
+    remember(stats);
+    draw(stats, metrics(text), slots, lines);
+  } catch (e) {
+    if (e instanceof NeedKey) $('keybox').style.display = 'block';
+    $('status').className = 'critical';
+    $('status').replaceChildren(el('i', {text: '✕'}), el('span', {text: e instanceof NeedKey ? '需要密钥' : '读不到服务器：' + (e.message || e)}));
+  }
+  setTimeout(tick, EVERY);
+}
+$('keyform').onsubmit = e => {
+  e.preventDefault();
+  key = $('key').value.trim();
+  localStorage.setItem('basalt_panel_key', key);
+  $('key').value = '';
+};
+for (const input of document.querySelectorAll('input[name=range]')) input.onchange = charts;
+$('samples').ontoggle = charts;
+new ResizeObserver(charts).observe($('c-dec'));
+tick();
+</script>
+</body>
+</html>

@@ -17,6 +17,9 @@ image is still computed in full.
 
 The notes are kept in --notes (JSON, mode 600), so the same image gives the same text after a restart. The API key is the
 client's own: the proxy forwards the Authorization header, also for the note requests, and holds no key itself.
+
+It also serves the call panel: GET /panel is colab/panel.html, and GET /panel/requests gives the request records of the
+server's log (--server-log) to a client whose API key the server accepts.
 """
 import argparse
 import hashlib
@@ -34,6 +37,7 @@ ap.add_argument("--listen", type=int, default=8090)
 ap.add_argument("--upstream", type=int, default=8091)
 ap.add_argument("--notes", default="/content/image_notes.json")
 ap.add_argument("--note-tokens", type=int, default=900, help="the most tokens a note may take")
+ap.add_argument("--server-log", default="/content/ninfer-server.log", help="the server's log, for the panel's request list")
 args = ap.parse_args()
 
 # headers that describe one connection, not the message: never copied to the other side
@@ -45,6 +49,12 @@ ASK = ("Describe this image for a reader who cannot see it and will have to work
 NOTE = "[Image removed from the conversation history. Description written when it was shown:\n{}\n]"
 NO_NOTE = "[Image removed from the conversation history; no description of it is available.]"
 MAX_TRIES = 2          # note requests per image before the proxy settles for NO_NOTE
+PANEL = Path(__file__).resolve().with_name("panel.html")
+# what the panel page may do: read from where it came, and run its own inline script and style
+PANEL_HEADERS = {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY",
+                 "Referrer-Policy": "no-referrer",
+                 "Content-Security-Policy": "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; "
+                                            "style-src 'unsafe-inline'"}
 
 
 def log(text):
@@ -173,6 +183,33 @@ def rewrite(raw, auth):
     return json.dumps(data, ensure_ascii=False).encode() if replaced else raw
 
 
+def request_records(limit=400, span=4 << 20):
+    """The last `limit` request records ("req#N started | …", "req#N done | …") in the end of the server's log. The server
+    writes no prompt, no generated text and no credential into them."""
+    try:
+        with open(args.server_log, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - span))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    return [line for line in text.splitlines() if " req#" in line][-limit:]
+
+
+def key_status(auth):
+    """What the server answers to a read with the client's API key: 200 when it accepts the key."""
+    conn = http.client.HTTPConnection("127.0.0.1", args.upstream, timeout=20)
+    try:
+        conn.request("GET", "/v1/models", headers={"Authorization": auth} if auth else {})
+        resp = conn.getresponse()
+        resp.read()
+        return resp.status
+    except (OSError, http.client.HTTPException):
+        return 502
+    finally:
+        conn.close()
+
+
 class Proxy(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -199,7 +236,19 @@ class Proxy(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             self.close_connection = True
             return
-        if self.command == "POST" and self.path.split("?")[0].rstrip("/").endswith("/chat/completions") and b"image_url" in body:
+        path = self.path.split("?")[0]
+        if self.command == "GET" and path.rstrip("/") == "/panel":
+            try:
+                return self.plain(200, PANEL.read_bytes(), PANEL_HEADERS)
+            except OSError:
+                return self.plain(404, {"error": {"message": "panel.html is not next to the proxy", "type": "not_found"}})
+        if self.command == "GET" and path == "/panel/requests":
+            status = key_status(self.headers.get("Authorization"))
+            if status != 200:
+                return self.plain(status if status in (401, 503) else 502,
+                                  {"error": {"message": "the model server did not accept this read", "type": "refused"}})
+            return self.plain(200, {"lines": request_records()})
+        if self.command == "POST" and path.rstrip("/").endswith("/chat/completions") and b"image_url" in body:
             body = rewrite(body, self.headers.get("Authorization"))
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
         conn = http.client.HTTPConnection("127.0.0.1", args.upstream, timeout=3600)
@@ -243,10 +292,12 @@ class Proxy(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
-    def plain(self, status, obj):
-        data = json.dumps(obj).encode()
+    def plain(self, status, obj, headers=None):
+        """An answer of the proxy's own: `obj` as JSON, or bytes with their own `headers`."""
+        data = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode()
         self.send_response_only(status)
-        self.send_header("Content-Type", "application/json")
+        for k, v in (headers or {"Content-Type": "application/json", "Cache-Control": "no-store"}).items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

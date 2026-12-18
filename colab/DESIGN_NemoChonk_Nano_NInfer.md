@@ -43,6 +43,10 @@
 - 单元格重跑时 API key 文件已存在且大小相同，`sdrive.get` 跳过了取回 → 加 `force=True`。
 
 用 Chrome 自动化在一本空的 Drive 笔记本里启动的写法（不必导入仓库里的 ipynb）：第一格 `git clone` 后 `NB = json.load(open(<ipynb>))['cells']`，再定义 `go(i)` 执行 `NB[i]['source']`，依次 `go(2)`、`go(4)`、`go(6)`、`go(8)`、`go(12)`、`go(14)`。隧道：中断保活 → `go(2)`（读 `CF_*` 密钥，需先在 🔑 面板给这本笔记本开访问权限）→ 运行 `tunnel.sh` 并把输出重定向到文件（它会打印 API key）→ `go(14)`。笔记本属于第二个 Google 账号，链接要带 `?authuser=1`。在 `!` 行里打 `[`、`'` 会被编辑器自动补全成多余字符，尽量避开或用 `%%bash`。
+- **调用面板**（2026-12-18 加）。NInfer 自带 `/stats`（JSON）、`/metrics`（Prometheus）、`/slots`，都要 API key，也不回跨域头，浏览器不能直接看；它在 `/` 上的页面是聊天界面，不是统计。`colab/panel.html` 是一个单文件页面，每 5 秒读这三个接口：累计请求数、缓存命中率、生成和预填充速度、MTP 接受率、显存、保留的会话，外加打开页面以来的三张曲线（生成 token/秒、重算提示词 token/秒、同时处理的请求数）。两种用法：
+  - **在自己电脑上**：`python3 colab/panel.py https://<公网地址>`（地址记在 `~/.config/basalt/panel_url`，以后直接 `python3 colab/panel.py`），打开 `http://127.0.0.1:8377/panel`。脚本从小网盘读 API key（只放内存）替页面加请求头，对服务器只发 GET，不启动、不停止、不改动任何东西。
+  - **代理自带**：`image_notes_proxy.py` 在 `/panel` 上提供同一个页面（页面里填一次 key，存在浏览器里），并多一个 `/panel/requests`：把服务日志里最近 400 条 `req#N started/done` 记录给 key 有效的客户端，页面据此列出逐条请求（提示词长度、缓存命中、首字时间、速度；日志里没有提示词和回答内容）。**这部分 2026-12-18 写好时没有上线**：当时用户有任务在跑，不许重启；代理下次重启（`ninfer_serve.sh proxy` 或重新部署）后才有，上线后要验一次：`/panel` 能打开、`/panel/requests` 不带 key 返回 401、带 key 返回记录。
+  本机测试（假上游）：两种用法的各路由状态码和鉴权、页面在深色/浅色/窄屏下的显示都过了；真实服务器上只验了第一种用法。
 
 ## 1. 结论（先看这段）
 
@@ -212,6 +216,7 @@ chat-template       = /opt/ninfer/chat_templates/mistral5.jinja
 | `colab/hf_model.py`（改） | `fetch` 加了 `--revision`（原来写死 `main`） |
 | `colab/keepalive.py`（改） | 加了 NInfer 分支：`/content/ninfer_serve.env` 与 `/content/vllm_serve.env` 谁更新用谁，用对应 pid 文件判活、对应脚本重启；健康检查带上 API key |
 | `NemoChonk_Nano_Uncensored_NInfer_Colab.ipynb`（新） | 单元顺序同 Qwen4 笔记本：1 检查运行时/密钥/小网盘 → 2 后台并行"解包镜像 + 取权重" → 3 启动并等 `/health` → 4 快测 + 验收 → 5 隧道（可选）→ 6 后台转 v2（可选）→ 7 保活 |
+| `colab/panel.html`、`colab/panel.py` | 调用面板页面，和在自己电脑上打开它的本地转发脚本（见 §0） |
 | `colab/test.py`、`tunnel.sh`、`sdrive.py` | 没改（8090、key 文件、`/v1/models` 取模型 id 都通用） |
 
 启动命令的核心（`ninfer_serve.sh` 末尾）：

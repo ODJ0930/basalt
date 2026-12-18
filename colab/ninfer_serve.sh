@@ -46,6 +46,7 @@ proxy() {
   rm -f "$PROXY_PIDFILE"
   [ "$IMAGE_NOTES" = on ] || return 0
   setsid nohup python3 "$(dirname "$(readlink -f "$0")")/image_notes_proxy.py" --listen "$PORT" --upstream "$SERVER_PORT" \
+    --server-log "$LOG" \
     >> "$PROXY_LOG" 2>&1 < /dev/null &
   echo $! > "$PROXY_PIDFILE"
   echo "image notes proxy started (pid $!): port $PORT -> $SERVER_PORT; log: $PROXY_LOG"
