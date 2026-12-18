@@ -26,9 +26,10 @@ copy_driver() {
   done
   [ -n "$d" ] || { echo "no libcuda.so.1 on the host" >&2; exit 1; }
   mkdir -p "$ROOT/usr/local/nvidia/lib64" "$ROOT/usr/local/nvidia/bin"
-  cp -a "$d"/libcuda.so* "$d"/libnvidia-*.so* "$ROOT/usr/local/nvidia/lib64/"
-  cp -a "$d"/libcudadebugger.so* "$ROOT/usr/local/nvidia/lib64/" 2>/dev/null || true
-  cp -L "$(command -v nvidia-smi)" "$ROOT/usr/local/nvidia/bin/" 2>/dev/null || true
+  # --remove-destination: step 2 is re-run with a server up (to switch weights); writing into the mapped files could crash it
+  cp -a --remove-destination "$d"/libcuda.so* "$d"/libnvidia-*.so* "$ROOT/usr/local/nvidia/lib64/"
+  cp -a --remove-destination "$d"/libcudadebugger.so* "$ROOT/usr/local/nvidia/lib64/" 2>/dev/null || true
+  cp -L --remove-destination "$(command -v nvidia-smi)" "$ROOT/usr/local/nvidia/bin/" 2>/dev/null || true
   cp --remove-destination /etc/resolv.conf "$ROOT/etc/resolv.conf"
   cp --remove-destination /etc/hosts "$ROOT/etc/hosts"
   echo "driver libraries from $d: $(ls "$ROOT/usr/local/nvidia/lib64" | wc -l) files"
