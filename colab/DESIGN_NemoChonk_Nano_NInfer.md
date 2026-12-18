@@ -1,9 +1,38 @@
 # 工程设计：NemoChonk Nano 95B-A7B Uncensored（Mistral 5 Nano Preview）× NInfer-all × Colab G4
 
-- 状态：**脚本和笔记本已写好并做过本地检查（语法、配置生成、权重选择逻辑、模拟服务器上的验收脚本），尚未在 G4 上跑过**（2026-12-18 调研，所有"已核实"都指核对了文档/仓库/HF 元数据，不是实测）
+- 状态：**2026-12-18 已在 Colab G4 上跑通**（v1 成品，7 项验收脚本全过，实测数据见 §0）；v2 权重的自转换同日在后台启动，结果和去拒答对比（§8 第 10 项）、隧道（第 11 项）未做。§2 的"已核实"指核对了文档/仓库/HF 元数据，§0 才是实测
 - 入口：`NemoChonk_Nano_Uncensored_NInfer_Colab.ipynb`
 - 目标：下次一句"启动 NemoChonk"就能照本文件把模型拉起来，沿用现有的固定域名、API key、小网盘、保活。
 - 归属：与 `Qwen4_35B_Uncensored_vLLM_Colab.ipynb` 并列的新 LLM 模板；旧笔记本保留。
+
+## 0. 首次实跑记录（2026-12-18，Colab G4，v1 成品）
+
+机器：RTX PRO 6000 Blackwell **Server Edition** 97,887 MiB，compute cap 12.0，驱动 580.82.07，功率上限 600 W，**显存 ECC 开着**（引擎启动时警告：约占 6.25% 容量、约 12% 显存带宽，Colab 上关不了）；宿主 glibc 2.39；AMD EPYC 9B45 48 核，内存 176 GB，盘 236 GB。
+
+| 项 | 实测 |
+|---|---|
+| CUDA 13.4 后端 × 驱动 580.82.07 | **能用**。`ninfer-serve --version` → `2026-12-18.6+3ce7030`；启动行 `nvcc 13.4.92, 75 80 86 89 120a` |
+| 设备调优档 | 引擎内置 `nvidia-rtx-pro-6000-blackwell-server-edition-sm120`，**不用现场校准** |
+| 镜像解包 | 约 30 秒，根目录 1.6 GB |
+| 下载 v1 成品（HF，带 token） | 59 GiB 约 4 分钟 |
+| 加载 | **6.8–7.6 秒**（权重已在页缓存，12.5–14.7 GiB/s） |
+| 显存 | **70.1 GiB / 95.6 GiB**（4 × 262,144 上下文、视觉常驻、草稿 1–2 个）；引擎账本：runtime 9.03 GiB，free 26.5 GiB，KV 8.00 GiB |
+| ini 键 | `api-key`、`vision = true`、`spec = mtp` + `max-concurrency = 4` 全部接受 |
+| 首 token | 短提示 0.04–0.06 秒；**60,020 token 提示 5.3 秒**（预填充 11.4k tok/s） |
+| 单路解码（400 token，thinking low） | 草稿 0 / 1 / 2 / 3 个 = **141.7 / 163.4 / 144.2–160.6 / 135.8 tok/s**；草稿接受率 — / 65% / 40–48% / 30%。接受率高的短回答能到 185–198 |
+| 4 路并发 | 每路 73.9，**合计约 290 tok/s**（并发时不打草稿，与草稿数无关） |
+| 草稿与并发 | `max-concurrency 4` 下单请求独跑**仍打草稿**（§8 第 4 项的答案） |
+| 三档思考 / 工具调用 / 识图 | 全部通过；推理内容单独返回；v1 成品 + 仓库的 `mistral5.jinja` 工具调用正常 |
+| 存小网盘 | 约 20 MB/s，59 GiB 约 50 分钟（30 块 × 2 GB） |
+
+对比 NInfer 在 Workstation 版上的公布数字（无草稿 191.9、4 路 403.7）：这台 Colab 卡约为其 **72–74%**（ECC + Server Edition/虚拟化；属推断，未单独拆分原因）。带草稿的公布值 275.4 这里达不到，因为这份去拒答权重的草稿接受率低——所以默认草稿数改成 **1**。
+
+实跑中修掉的问题（均已推送）：
+- Colab 容器里 `mount -t proc` 被拒（`cannot mount proc read-only`）→ 改为 `mount --rbind /proc`；`ninfer-serve` 连 `--version` 都要读 `/proc/self/exe`，所以镜像脚本自检前就得挂。`vllm_serve.sh` 同样改了（**未重跑验证**）。
+- `/proc` 挂进根目录后 `du` 会失败 → 加 `-x`。
+- 单元格重跑时 API key 文件已存在且大小相同，`sdrive.get` 跳过了取回 → 加 `force=True`。
+
+用 Chrome 自动化在一本空的 Drive 笔记本里启动的写法（不必导入仓库里的 ipynb）：第一格 `git clone` 后 `NB = json.load(open(<ipynb>))['cells']`，再定义 `go(i)` 执行 `NB[i]['source']`，依次 `go(2)`、`go(4)`、`go(6)`、`go(8)`、`go(12)`、`go(14)`。
 
 ## 1. 结论（先看这段）
 
@@ -67,6 +96,8 @@
 v1 成品卡片写的是"用 2026-12-17.4 转换、不支持工具调用"；新引擎 + 外挂模板后工具调用是否正常，属于待验证项（§8）。
 
 ## 3. 显存预算（G4 96 GB，估算，启动日志里的 memory ledger 为准）
+
+> 实测总占用 70.1 GiB（§0），落在下表估算区间内；分项仍是估算。
 
 | 项 | GiB | 依据 |
 |---|---:|---|
@@ -137,7 +168,7 @@ expert-residency    = device
 embedding-residency = device
 kv-dtype            = fp8
 spec                = mtp
-draft-tokens        = 2
+draft-tokens        = 1
 vision              = true
 vision-residency    = resident
 chat-template       = /opt/ninfer/chat_templates/mistral5.jinja
@@ -150,7 +181,7 @@ chat-template       = /opt/ninfer/chat_templates/mistral5.jinja
 | `max-context` | 262144 | 沿用之前的选择，也是去拒答卡片示例的值；模型上限 1,048,576 |
 | `max-concurrency` | 4 | 4 路合计 ~400 tok/s；多路时不打草稿。只单人用可设 1 |
 | `kv-dtype` | `fp8` | 默认，等于模型自带 E4M3 KV，无损。有损的 `nvfp4`/`rk*` 对答案的影响"未测量"，不用 |
-| `spec` / `draft-tokens` | `mtp` / 2 | 文档实测 2 最快（236.7 对 3 个的 222.0、不打草稿 163.6） |
+| `spec` / `draft-tokens` | `mtp` / 1 | 文档在基座权重上测得 2 最快（236.7 对 3 个的 222.0、不打草稿 163.6）；**G4 + v1 去拒答成品实测 1 最快**（§0），换 v2 后要重测 |
 | `vision` | 开，`resident` | 3.1 GiB 放得下；客户端发 base64 图片。远程图片 URL 默认拒绝，要用再加 `media-urls = 20M` |
 | `chat-template` | 仓库的 `mistral5.jinja` | 成品内置模板没有工具调用 |
 | 采样 | 不设 | 引擎对该模型默认 temp 1 / top-p 1 / min-p 0.005 |
@@ -220,12 +251,12 @@ echo $! > /content/ninfer.pid
 
 | 风险 | 表现 | 退路 |
 |---|---|---|
-| CUDA 13.4 运行库 × 驱动 580（CUDA 13.0） | 后端加载失败 / 初始化报驱动过旧 | NInfer 文档称 API 13.0 即满足准入；真不行就没有绕法（Colab 换不了驱动），退回 vLLM 模板或等 Colab 升驱动。**这是最大的未验证点**，第 1 步冒烟就能知道 |
+| CUDA 13.4 运行库 × 驱动 580（CUDA 13.0） | 后端加载失败 / 初始化报驱动过旧 | **2026-12-18 实测驱动 580.82.07 可用**。Colab 若降驱动才会再出现，那时退回 vLLM 模板 |
 | chroot 里找不到驱动库 | `libcuda.so.1` not found | 检查 `LD_LIBRARY_PATH`；或在 chroot 内写 `/etc/ld.so.conf.d/nvidia.conf` 后 `ldconfig` |
 | 宿主 glibc 已 ≥ 2.41 | — | 可改用原生发布包 `ninfer-linux-x64-cuda13.4-sm75-80-86-89-120a-3ce70303a806.tar.zst`，省掉 chroot |
 | 镜像/发布被删或浮动 | 拉取失败 | 标签已钉 commit；首次成功后把镜像 tar 和模板存小网盘 `ninfer/` |
-| ini 不接受某个键（如 `api-key`、`vision = true`） | 启动即报未知选项 | 改成命令行参数；key 用环境变量传给包装脚本 |
-| `spec = mtp` 与并发 > 1 冲突 | 启动拒绝 | 去掉 `spec`/`draft-tokens` 两行（引擎默认：单请求自动 2 草稿） |
+| ini 不接受某个键（如 `api-key`、`vision = true`） | 启动即报未知选项 | 2026-12-18.6 实测全部接受；升级引擎后若报错，改成命令行参数 |
+| `spec = mtp` 与并发 > 1 冲突 | 启动拒绝 | 实测不冲突（独跑打草稿，并发时自动不打） |
 | v1 成品 + 新模板的工具调用不正常 | `tool_calls` 为空或混在正文里 | 用自转的 v2（新转换器）；或先不用工具 |
 | v2 质量不如 v1 | §8 第 10 项 | 默认留 v1，两份都留在小网盘 |
 | 转换失败（Python 版本、内存、12-bit 编码） | `tools.convert` 报错 | 严格用 3.11；`--rows-per-chunk` 调小；不影响已在跑的 v1 服务 |
