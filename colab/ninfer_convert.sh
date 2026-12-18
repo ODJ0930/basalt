@@ -44,14 +44,14 @@ if [ ! -d "$CODE/.git" ] || [ "$(cat "$CODE/.ref" 2>/dev/null)" != "$NINFER_REF"
   git clone -q --depth 1 --branch "$NINFER_REF" https://github.com/iamwavecut/ninfer-all "$CODE"
   echo "$NINFER_REF" > "$CODE/.ref"
 fi
-if [ ! -x "$VENV/bin/python" ] || ! "$VENV/bin/python" -c "import torch, numpy" 2>/dev/null; then
+if [ ! -x "$VENV/bin/python" ] || ! "$VENV/bin/python" -c "import torch, numpy, safetensors" 2>/dev/null; then
   command -v uv > /dev/null || flock /tmp/basalt-pip.lock pip install -q uv
   rm -rf "$VENV"
   uv venv -q --python 3.11 "$VENV"
   uv pip install -q --python "$VENV/bin/python" --index-url https://download.pytorch.org/whl/cpu torch
-  uv pip install -q --python "$VENV/bin/python" numpy
+  uv pip install -q --python "$VENV/bin/python" numpy safetensors   # the converter's only third-party imports besides torch
 fi
-"$VENV/bin/python" -c "import sys, torch, numpy; print('python', sys.version.split()[0], 'torch', torch.__version__, 'numpy', numpy.__version__)"
+"$VENV/bin/python" -c "import sys, torch, numpy, safetensors; print('python', sys.version.split()[0], 'torch', torch.__version__, 'numpy', numpy.__version__)"
 
 echo "== $(date +%T) converting (CPU)"
 rm -f "$OUT" "$OUT.meta.json"
