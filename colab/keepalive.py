@@ -38,8 +38,11 @@ def get(url):
         key = Path("/content/basalt_api_key.txt").read_text().strip()
     except OSError:
         key = ""
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"} if key else {}),
-                                  timeout=15)
+    # Cloudflare answers urllib's own User-Agent with 403 (error 1010), which read as a dead tunnel and reopened it every 3 minutes
+    headers = {"User-Agent": "basalt-keepalive/1"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15)
 
 
 def now():
