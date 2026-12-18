@@ -85,5 +85,5 @@ copy_driver
 chat_template
 smoke
 echo "$IMAGE" > "$ROOT/.image"
-du -sh "$ROOT" 2>/dev/null | tail -1
+du -shx "$ROOT" 2>/dev/null | tail -1 || true   # -x: /proc is bound inside by now, and du fails on PIDs that vanish
 echo IMAGE_DONE
